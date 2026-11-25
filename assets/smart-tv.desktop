@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Smart TV
+Comment=Interface de TV para o PC
+Exec=smart-tv
+Icon=video-display
+Terminal=false
+Categories=AudioVideo;Video;Player;
+StartupWMClass=smart-tv
