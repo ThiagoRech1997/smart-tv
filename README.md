@@ -1,67 +1,64 @@
 # Smart TV
 
-Interface de Smart TV para o PC, feita em Rust ([egui/eframe](https://github.com/emilk/egui)).
-Abre em tela cheia e é usada de longe, com teclado, controle de videogame ou mouse.
+Uma central de mídia com cara de Smart TV, feita em Rust ([egui/eframe](https://github.com/emilk/egui)).
+Ela foi pensada para o **Modo Jogo da Steam** no Bazzite/SteamOS (Steam Machine, Steam Deck,
+PCs de sala), que não tem apps de streaming, e funciona também num PC Linux comum. Abre em tela
+cheia e se usa de longe, com controle, teclado ou mouse.
 
 - **Aplicativos**: YouTube (com a interface de TV), Netflix, Prime Video, Disney+, HBO Max,
-  Globoplay, Spotify, Twitch e Pluto TV. Abrem em modo quiosque no navegador, em tela cheia e sem
-  barras. Cada app tem um perfil próprio, então você faz login uma vez e ele lembra.
+  Globoplay, Spotify, Twitch e Pluto TV. Abrem em tela cheia e sem barras no navegador, instalado
+  normalmente ou como Flatpak. Cada app tem um perfil próprio, então você faz login uma vez e ele
+  lembra.
 - **Sua mídia**: navega por Vídeos, Músicas, Fotos e Downloads. Vídeos e músicas tocam no mpv ou
   no VLC, e o arquivo escolhido mais os seguintes da pasta viram uma fila. As fotos abrem num
   visualizador próprio, com apresentação de slides.
-- **Botão Home**: o botão Guide/PS/Xbox do controle fecha o app aberto e volta para o início.
-- **Energia**: suspender, reiniciar, desligar ou sair.
-- **Protetor de tela** com relógio em movimento, **configurações** na própria TV e lista de apps
-  editável (sites ou programas do PC, como a Steam).
+- **Voltar ao início**: Select + Start juntos no controle fecham o app aberto (Netflix, mpv...) e
+  voltam para o Smart TV.
+- **Energia**: suspender, reiniciar, desligar ou voltar para a Steam.
+- **Protetor de tela** com relógio em movimento, **configurações** na própria TV (navegador, zoom
+  dos sites, player) e lista de apps editável (sites ou programas, como Kodi ou Moonlight).
 
-## Rodar
+## Instalar no Bazzite / SteamOS (Modo Jogo)
 
-Precisa de Rust, de um navegador (Google Chrome é o mais compatível com streaming; também servem
-Chromium, Brave, Edge e Firefox) e, de preferência, do mpv:
+1. Vá para o **Modo Desktop**. Pela loja de apps (Bazaar/Discover), instale:
+   - **Google Chrome**, o mais compatível com Netflix, Prime Video e Disney+. O Firefox também
+     funciona.
+   - **mpv**, para vídeos e músicas do computador.
+2. Abra o **Konsole** e rode:
 
-```bash
-sudo dnf install mpv          # player para vídeos e músicas locais
-cargo run --release           # abre em tela cheia
-cargo run --release -- -w     # abre em janela
-```
+   ```bash
+   curl -L https://github.com/ThiagoRech1997/smart-tv/releases/latest/download/smart-tv-linux-x86_64.tar.gz | tar xz
+   cd smart-tv && ./install.sh
+   ```
 
-## Instalar
+   O instalador coloca o programa em `~/.local/bin`, fecha a Steam por um instante, adiciona o
+   Smart TV à biblioteca (com capa, banner e logo) e reabre a Steam.
+3. Volte ao **Modo Jogo**: o Smart TV fica em **Biblioteca → Não-Steam**.
 
-```bash
-cargo build --release
-install -Dm755 target/release/smart-tv ~/.local/bin/smart-tv
-install -Dm644 assets/smart-tv.desktop ~/.local/share/applications/smart-tv.desktop
-```
-
-Para abrir sozinho ao ligar o PC, como uma TV:
-
-```bash
-install -Dm644 assets/smart-tv.desktop ~/.config/autostart/smart-tv.desktop
-```
+Para atualizar, repita o passo 2. Para conferir o que foi detectado (navegador, player,
+controles, Steam), rode `smart-tv --info`.
 
 ## Controles
 
-| Ação           | Teclado              | Controle               | Mouse            |
-|----------------|----------------------|------------------------|------------------|
-| Navegar        | Setas                | D-pad / analógico      | Passar por cima / roda |
-| OK             | Enter / Espaço       | A (✕ no PlayStation)   | Clique           |
-| Voltar         | Esc / Backspace      | B (○) / Select         | Botão direito    |
-| Início         | Home / F1            | Guide / PS / Xbox      |                  |
-| Energia        | F10                  | Start / Options        |                  |
-| Tela cheia     | F11                  |                        |                  |
-| Sair           | Ctrl+Q               |                        |                  |
+| Ação                     | Controle                     | Teclado          | Mouse                  |
+|--------------------------|------------------------------|------------------|------------------------|
+| Navegar                  | D-pad / analógico            | Setas            | Passar por cima / roda |
+| OK                       | A (✕ no PlayStation)         | Enter / Espaço   | Clique                 |
+| Voltar                   | B (○) ou Select              | Esc / Backspace  | Botão direito          |
+| Energia                  | Start                        | F10              |                        |
+| Fechar o app e voltar    | **Select + Start juntos**    | Home / F1        |                        |
+| Tela cheia               |                              | F11              |                        |
+| Sair                     |                              | Ctrl+Q           |                        |
 
-### Voltar para o Smart TV de dentro de um app
+No Modo Jogo, o botão Steam/Guide continua abrindo o menu da Steam. Fora dele, o botão Guide
+também volta ao início.
 
-Com um app aberto (Netflix, mpv etc.) há três jeitos de voltar:
+O controle é lido direto do `/dev/input`, então Select + Start funciona mesmo com a Netflix na
+frente. Quando a Steam cria o controle virtual dela, o Smart TV segue a mesma lista de
+dispositivos que a Steam passa para os jogos, para não ler cada botão duas vezes.
 
-1. **Botão Home do controle**: funciona mesmo com o navegador na frente, porque o controle é lido
-   direto do `/dev/input`.
-2. **Alt+F4**: fecha o app, e o Smart TV volta a aparecer.
-3. **Atalho global**: rodar `smart-tv` com ele já aberto funciona como o botão Home, ou seja, fecha
-   o app e volta para o início. No GNOME, crie um atalho em *Configurações → Teclado → Atalhos
-   personalizados* com o comando `smart-tv` (por exemplo, Super+Home). O mesmo atalho também
-   abre o Smart TV quando ele está fechado.
+Num PC comum também dá para voltar com **Alt+F4**, ou criando um atalho de teclado do sistema que
+rode `smart-tv`: com ele já aberto, isso funciona como o botão Home.
 
 ## Configuração
 
@@ -76,41 +73,58 @@ color = "#F47521"
 url = "https://www.crunchyroll.com"
 
 [[apps]]
-name = "Steam"
-description = "Jogos no modo Big Picture"
-color = "#1B2838"
-command = "steam steam://open/bigpicture"
+name = "Kodi"
+description = "Central de mídia"
+color = "#17B2E7"
+command = "flatpak run tv.kodi.Kodi"
 ```
 
 - `url`: abre o site em modo TV no navegador escolhido.
-- `command`: abre um programa do PC.
+- `command`: abre um programa.
 - `user_agent` (opcional): faz o site achar que é outro aparelho. O YouTube usa um user-agent de
   Smart TV para abrir o `youtube.com/tv`. Se um dia ele parar de abrir a versão de TV, troque esse
   valor.
+- `browser_scale`: zoom dos sites. Também dá para mudar em Configurações → Zoom dos apps.
 
-Os perfis dos navegadores (logins dos apps) ficam em `~/.local/share/smart-tv/profiles/`.
+Os logins dos apps ficam em `~/.local/share/smart-tv/profiles/` ou, com navegador Flatpak, em
+`~/.var/app/<navegador>/data/smart-tv/profiles/`.
+
+## Num PC Linux comum
+
+```bash
+cargo run --release           # abre em tela cheia
+cargo run --release -- -w     # abre em janela
+./install.sh --sem-steam      # instala no menu de aplicativos (depois de cargo build --release)
+```
+
+Para abrir sozinho ao ligar o PC, copie `~/.local/share/applications/smart-tv.desktop` para
+`~/.config/autostart/`.
 
 ## Limitações
 
-- Netflix, Prime Video, Disney+ etc. são sites. No modo quiosque algumas telas ainda pedem mouse.
-  O YouTube TV funciona 100% com setas ou controle.
+- Netflix, Prime Video, Disney+ etc. são sites. Algumas telas ainda pedem mouse. O YouTube TV
+  funciona 100% com o controle.
 - No Linux, alguns serviços limitam a resolução máxima por causa do DRM do navegador.
-- No Wayland, um app não pode "roubar" o foco. Por isso, ao fechar um app, o Smart TV reaparece
-  porque fica atrás dele em tela cheia.
 
-## Estrutura
+## Desenvolvimento
 
 ```
 src/
-  main.rs      início, argumentos, instância única
+  main.rs      início, argumentos (--info, --add-to-steam), instância única
   app.rs       telas (início, mídia, fotos, configurações), navegação e desenho
   draw.rs      primitivas visuais: fontes, degradês, sombras, chips, ícones
-  launcher.rs  abre navegador/programas/players e controla o app em execução
-  input.rs     comandos de navegação e controles via evdev
+  launcher.rs  abre navegador/programas/players (nativos ou Flatpak) e controla o app aberto
+  input.rs     controles via evdev, Select + Start, filtro do controle virtual da Steam
+  platform.rs  detecção do Modo Jogo (gamescope) e de Flatpaks
+  steam.rs     atalho não-Steam (shortcuts.vdf binário) e artes da biblioteca
   ipc.rs       socket Unix para o "botão Home" global
   media.rs     biblioteca de mídia local
   config.rs    config.toml e apps padrão
+tools/steam_art.py   gera as artes de assets/steam/
 ```
 
-Para desenvolvimento: `SMART_TV_NAV=down,right,select` simula teclas ao abrir, e
-`SMART_TV_SCREENSHOT=/tmp/tela.png` salva um print depois de 2 s e fecha o app.
+- `cargo test` roda os testes.
+- Cada tag `v*` gera, pelo GitHub Actions, um pacote compilado no Ubuntu 22.04. Ele roda em
+  distros mais antigas, como o Bazzite.
+- `SMART_TV_NAV=down,right,select` simula teclas ao abrir.
+- `SMART_TV_SCREENSHOT=/tmp/tela.png` salva um print depois de 2 s e fecha o app.

@@ -16,22 +16,29 @@ use std::time::{Duration, Instant};
 const SCREENSAVER_STEPS: [u32; 5] = [0, 1, 5, 10, 30];
 const BROWSER_KEYS: [&str; 6] = ["auto", "chrome", "chromium", "brave", "edge", "firefox"];
 const PLAYER_KEYS: [&str; 4] = ["auto", "mpv", "vlc", "system"];
+const ZOOM_STEPS: [f32; 5] = [1.0, 1.25, 1.5, 1.75, 2.0];
 const POWER_ITEMS: [&str; 5] = ["Suspender", "Reiniciar", "Desligar", "Sair do Smart TV", "Cancelar"];
-const SETTINGS: [&str; 7] = [
+/// Configurações que mudam com ◀ ▶ são as primeiras `CYCLE_SETTINGS`.
+const CYCLE_SETTINGS: usize = 5;
+const SETTINGS: [&str; 8] = [
     "Tela cheia",
     "Navegador dos apps",
+    "Zoom dos apps",
     "Player de mídia",
     "Protetor de tela",
     "Editar apps e configurações",
     "Recarregar configuração",
     "Sobre",
 ];
-const SETTING_HELP: [&str; 7] = [
+const SETTING_HELP: [&str; 8] = [
     "Ocupa a tela inteira, como uma TV de verdade. Atalho: F11.",
-    "Os apps de streaming abrem em modo TV (tela cheia, sem barras) neste navegador. Cada app tem um \
-     perfil próprio: faça login uma vez e ele lembra. O Google Chrome é o mais compatível com Netflix, \
-     Prime Video e Disney+.",
-    "Usado para os vídeos e músicas da sua biblioteca. Recomendado: mpv (sudo dnf install mpv).",
+    "Os apps de streaming abrem em modo TV (tela cheia, sem barras) neste navegador — instalado \
+     normalmente ou como Flatpak, o padrão no Bazzite. Cada app tem um perfil próprio: faça login uma \
+     vez e ele lembra. O Google Chrome é o mais compatível com Netflix, Prime Video e Disney+.",
+    "Aumenta o tamanho dos sites abertos pelos apps, para ler do sofá numa TV grande. Vale a partir \
+     do próximo app aberto.",
+    "Usado para os vídeos e músicas da sua biblioteca. Recomendado: mpv — no Bazzite, instale o \
+     Flatpak “mpv” pela loja de apps; no Fedora, sudo dnf install mpv.",
     "Depois de um tempo sem uso, mostra um relógio em movimento para proteger a tela.",
     "Abre o config.toml no editor de texto. Lá você adiciona, remove ou reordena os apps da tela \
      inicial — inclusive programas do PC, como a Steam. Depois, use “Recarregar configuração”.",
@@ -39,7 +46,8 @@ const SETTING_HELP: [&str; 7] = [
     "Smart TV — interface de TV para o PC, feita em Rust com egui.\n\n\
      Teclado: setas navegam · Enter = OK · Esc = Voltar · Home = Início · F10 = Energia · \
      F11 = Tela cheia · Ctrl+Q = Sair\n\n\
-     Controle: A = OK · B = Voltar · Start = Energia · Guide/PS/Xbox = fecha o app e volta ao início",
+     Controle: A = OK · B ou Select = Voltar · Start = Energia · Select + Start juntos = fecha o app \
+     aberto e volta ao início",
 ];
 const TOAST_SECS: f32 = 3.5;
 
@@ -159,6 +167,8 @@ pub struct SmartTv {
     cfg: Config,
     cfg_error: Option<String>,
     fullscreen: bool,
+    /// Rodando no Modo Jogo da Steam (gamescope).
+    gamescope: bool,
     launcher: Launcher,
     nav_rx: Receiver<Nav>,
     libraries: Vec<Library>,
@@ -204,6 +214,7 @@ impl SmartTv {
             cfg,
             cfg_error,
             fullscreen,
+            gamescope: crate::platform::in_gamescope(),
             launcher,
             nav_rx,
             libraries: media::libraries(),
@@ -646,11 +657,11 @@ impl SmartTv {
         match nav {
             Nav::Up => self.settings_sel = sel.saturating_sub(1),
             Nav::Down => self.settings_sel = (sel + 1).min(SETTINGS.len() - 1),
-            Nav::Left if sel <= 3 => self.change_setting(sel, -1, ctx),
-            Nav::Right if sel <= 3 => self.change_setting(sel, 1, ctx),
+            Nav::Left if sel < CYCLE_SETTINGS => self.change_setting(sel, -1, ctx),
+            Nav::Right if sel < CYCLE_SETTINGS => self.change_setting(sel, 1, ctx),
             Nav::Select => match sel {
-                0..=3 => self.change_setting(sel, 1, ctx),
-                4 => {
+                s if s < CYCLE_SETTINGS => self.change_setting(sel, 1, ctx),
+                5 => {
                     let path = config::config_path();
                     if !path.exists() {
                         self.save_config();
@@ -660,7 +671,7 @@ impl SmartTv {
                         Err(e) => self.toast(e),
                     }
                 }
-                5 => self.reload_config(ctx),
+                6 => self.reload_config(ctx),
                 _ => {}
             },
             Nav::Back => return self.go_home(),
@@ -681,8 +692,13 @@ impl SmartTv {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
             }
             1 => self.cfg.browser = cycle(&BROWSER_KEYS, &self.cfg.browser, dir).into(),
-            2 => self.cfg.media_player = cycle(&PLAYER_KEYS, &self.cfg.media_player, dir).into(),
-            3 => {
+            2 => {
+                let cur = self.cfg.browser_scale;
+                let i = ZOOM_STEPS.iter().position(|z| (z - cur).abs() < 0.01).unwrap_or(0) as i32;
+                self.cfg.browser_scale = ZOOM_STEPS[(i + dir).rem_euclid(ZOOM_STEPS.len() as i32) as usize];
+            }
+            3 => self.cfg.media_player = cycle(&PLAYER_KEYS, &self.cfg.media_player, dir).into(),
+            4 => {
                 let i = SCREENSAVER_STEPS.iter().position(|&m| m == self.cfg.screensaver_minutes).unwrap_or(2) as i32;
                 let n = SCREENSAVER_STEPS.len() as i32;
                 self.cfg.screensaver_minutes = SCREENSAVER_STEPS[(i + dir).rem_euclid(n) as usize];
@@ -1087,14 +1103,15 @@ impl SmartTv {
         match idx {
             0 => if self.fullscreen { "Ligada" } else { "Desligada" }.into(),
             1 => launcher::browser_label(&self.cfg.browser),
-            2 => launcher::player_label(&self.cfg.media_player),
-            3 => match self.cfg.screensaver_minutes {
+            2 => format!("{:.0}%", self.cfg.browser_scale * 100.0),
+            3 => launcher::player_label(&self.cfg.media_player),
+            4 => match self.cfg.screensaver_minutes {
                 0 => "Desligado".into(),
                 1 => "Após 1 minuto".into(),
                 m => format!("Após {m} minutos"),
             },
-            4 => "config.toml".into(),
-            6 => format!("v{}", env!("CARGO_PKG_VERSION")),
+            5 => "config.toml".into(),
+            7 => format!("v{}", env!("CARGO_PKG_VERSION")),
             _ => String::new(),
         }
     }
@@ -1108,7 +1125,7 @@ impl SmartTv {
         d.text(d.pt(94.0, 186.0), Align2::LEFT_TOP, "Configurações", 72.0, Weight::Bold, TEXT);
 
         let overlay_open = self.overlay != Overlay::None;
-        let (x, y0, row_h, gap) = (96.0, 318.0, 78.0, 12.0);
+        let (x, y0, row_h, gap) = (96.0, 300.0, 72.0, 10.0);
         let w = (d.w * 0.56).min(1100.0);
         for (i, label) in SETTINGS.iter().enumerate() {
             let r = d.rect(x, y0 + i as f32 * (row_h + gap), w, row_h);
@@ -1117,7 +1134,7 @@ impl SmartTv {
             let fg = lerp_color(TEXT, DARK_TEXT, f);
             d.text(pos2(r.left() + d.s(28.0), r.center().y), Align2::LEFT_CENTER, label, 29.0, Weight::Regular, fg);
             let mut value = self.setting_value(i);
-            if i <= 3 && f > 0.5 {
+            if i < CYCLE_SETTINGS && f > 0.5 {
                 value = format!("‹  {value}  ›");
             }
             d.text(
@@ -1136,15 +1153,15 @@ impl SmartTv {
         let pw = d.w - px - 96.0;
         if pw > 260.0 {
             let mut help = SETTING_HELP[self.settings_sel].to_string();
-            if matches!(self.settings_sel, 4 | 6) {
+            if matches!(self.settings_sel, 5 | 7) {
                 help.push_str(&format!("\n\nArquivo: {}", media::pretty_path(&config::config_path())));
             }
             d.text_box(d.pt(px, y0 + 6.0), &help, 26.0, Weight::Regular, MUTED, d.s(pw), 20, false);
         }
         match self.settings_sel {
-            0..=3 => d.hints(&[("OK", "Alterar"), ("◀ ▶", "Mudar opção"), ("Esc", "Voltar")]),
-            4 => d.hints(&[("OK", "Abrir no editor"), ("Esc", "Voltar")]),
-            5 => d.hints(&[("OK", "Recarregar"), ("Esc", "Voltar")]),
+            s if s < CYCLE_SETTINGS => d.hints(&[("OK", "Alterar"), ("◀ ▶", "Mudar opção"), ("Esc", "Voltar")]),
+            5 => d.hints(&[("OK", "Abrir no editor"), ("Esc", "Voltar")]),
+            6 => d.hints(&[("OK", "Recarregar"), ("Esc", "Voltar")]),
             _ => d.hints(&[("Esc", "Voltar")]),
         }
     }
@@ -1181,7 +1198,8 @@ impl SmartTv {
         let (item_h, gap) = (74.0, 10.0);
         let card = self.card(d, 640.0, 140.0 + POWER_ITEMS.len() as f32 * (item_h + gap) + 24.0);
         d.text(card.min + vec2(d.s(40.0), d.s(38.0)), Align2::LEFT_TOP, "Energia", 44.0, Weight::Bold, TEXT);
-        for (i, label) in POWER_ITEMS.iter().enumerate() {
+        for (i, &label) in POWER_ITEMS.iter().enumerate() {
+            let label = if i == 3 && self.gamescope { "Voltar para a Steam" } else { label };
             let r = Rect::from_min_size(
                 card.min + vec2(d.s(28.0), d.s(128.0 + i as f32 * (item_h + gap))),
                 vec2(card.width() - d.s(56.0), d.s(item_h)),
@@ -1211,9 +1229,14 @@ impl SmartTv {
         d.text_box(pos2(left, card.top() + d.s(76.0)), &run.name, 60.0, Weight::Bold, TEXT, card.width() - d.s(110.0), 1, false);
         let mins = run.started.elapsed().as_secs() / 60;
         let since = if mins == 0 { "agora mesmo".to_string() } else { format!("há {mins} min") };
-        let msg = format!(
-            "Aberto {since}. Para voltar ao Smart TV, feche o app com Alt+F4 ou aperte o botão Home do controle."
-        );
+        let msg = if self.gamescope {
+            format!("Aberto {since}. Para voltar ao Smart TV, aperte Select + Start juntos no controle.")
+        } else {
+            format!(
+                "Aberto {since}. Para voltar ao Smart TV, feche o app com Alt+F4 ou aperte Select + Start \
+                 juntos no controle."
+            )
+        };
         d.text_box(pos2(left, card.top() + d.s(166.0)), &msg, 27.0, Weight::Regular, MUTED, card.width() - d.s(110.0), 3, false);
 
         let labels = [format!("Fechar {}", run.name), "Continuar aqui".to_string()];

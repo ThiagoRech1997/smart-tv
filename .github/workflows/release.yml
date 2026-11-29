@@ -1,0 +1,43 @@
+name: Release
+
+# Cria uma versão para baixar a cada tag "v*" (ex.: git tag v0.2.0 && git push --tags).
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    # Ubuntu 22.04 = glibc 2.35: o binário roda em distros mais antigas, como o Bazzite.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Rust estável
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Testes
+        run: cargo test --locked
+      - name: Build release
+        run: cargo build --release --locked
+      - name: Versão mínima da glibc
+        run: objdump -T target/release/smart-tv | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
+      - name: Empacotar
+        run: |
+          mkdir -p dist/smart-tv
+          cp target/release/smart-tv install.sh README.md dist/smart-tv/
+          cp -r assets dist/smart-tv/
+          tar -C dist -czf smart-tv-linux-x86_64.tar.gz smart-tv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smart-tv-linux-x86_64
+          path: smart-tv-linux-x86_64.tar.gz
+      - name: Publicar a versão
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" smart-tv-linux-x86_64.tar.gz \
+            --title "Smart TV $GITHUB_REF_NAME" --generate-notes

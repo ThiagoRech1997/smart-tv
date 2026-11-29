@@ -1,7 +1,11 @@
 //! Abre apps (navegador em modo quiosque, programas nativos, players de mídia)
 //! e acompanha o que está em execução para o Smart TV poder fechar e voltar.
+//!
+//! Navegadores e players podem estar instalados normalmente (no PATH) ou como
+//! Flatpak — no Bazzite/SteamOS o Flatpak é o caminho padrão.
 
 use crate::config::{data_dir, AppEntry, Config};
+use crate::platform;
 use eframe::egui::{self, Color32};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
@@ -18,23 +22,90 @@ pub struct Running {
     pub started: Instant,
 }
 
+/// Como um programa é executado.
+#[derive(Clone, Debug)]
+pub enum Exec {
+    Native(PathBuf),
+    Flatpak(&'static str),
+}
+
+impl Exec {
+    fn command(&self) -> Command {
+        match self {
+            Exec::Native(path) => Command::new(path),
+            Exec::Flatpak(id) => {
+                let mut cmd = Command::new("flatpak");
+                cmd.args(["run", id]);
+                cmd
+            }
+        }
+    }
+
+    pub fn suffix(&self) -> &'static str {
+        match self {
+            Exec::Native(_) => "",
+            Exec::Flatpak(_) => " (Flatpak)",
+        }
+    }
+}
+
 pub struct BrowserKind {
     pub key: &'static str,
     pub label: &'static str,
     bins: &'static [&'static str],
+    flatpak: &'static str,
     firefox: bool,
 }
 
 pub const BROWSERS: &[BrowserKind] = &[
-    BrowserKind { key: "chrome", label: "Google Chrome", bins: &["google-chrome-stable", "google-chrome"], firefox: false },
-    BrowserKind { key: "chromium", label: "Chromium", bins: &["chromium-browser", "chromium"], firefox: false },
-    BrowserKind { key: "brave", label: "Brave", bins: &["brave-browser", "brave"], firefox: false },
-    BrowserKind { key: "edge", label: "Microsoft Edge", bins: &["microsoft-edge-stable", "microsoft-edge"], firefox: false },
-    BrowserKind { key: "firefox", label: "Firefox", bins: &["firefox"], firefox: true },
+    BrowserKind {
+        key: "chrome",
+        label: "Google Chrome",
+        bins: &["google-chrome-stable", "google-chrome"],
+        flatpak: "com.google.Chrome",
+        firefox: false,
+    },
+    BrowserKind {
+        key: "chromium",
+        label: "Chromium",
+        bins: &["chromium-browser", "chromium"],
+        flatpak: "org.chromium.Chromium",
+        firefox: false,
+    },
+    BrowserKind {
+        key: "brave",
+        label: "Brave",
+        bins: &["brave-browser", "brave"],
+        flatpak: "com.brave.Browser",
+        firefox: false,
+    },
+    BrowserKind {
+        key: "edge",
+        label: "Microsoft Edge",
+        bins: &["microsoft-edge-stable", "microsoft-edge"],
+        flatpak: "com.microsoft.Edge",
+        firefox: false,
+    },
+    BrowserKind {
+        key: "firefox",
+        label: "Firefox",
+        bins: &["firefox"],
+        flatpak: "org.mozilla.firefox",
+        firefox: true,
+    },
 ];
 
-/// (chave no config, nome, executável)
-const PLAYERS: &[(&str, &str, &str)] = &[("mpv", "mpv", "mpv"), ("vlc", "VLC", "vlc")];
+pub struct PlayerKind {
+    pub key: &'static str,
+    pub label: &'static str,
+    bin: &'static str,
+    flatpak: &'static str,
+}
+
+const PLAYERS: &[PlayerKind] = &[
+    PlayerKind { key: "mpv", label: "mpv", bin: "mpv", flatpak: "io.mpv.Mpv" },
+    PlayerKind { key: "vlc", label: "VLC", bin: "vlc", flatpak: "org.videolan.VLC" },
+];
 
 pub fn which(bin: &str) -> Option<PathBuf> {
     let paths = std::env::var_os("PATH")?;
@@ -43,38 +114,48 @@ pub fn which(bin: &str) -> Option<PathBuf> {
     })
 }
 
-fn installed(kind: &'static BrowserKind) -> Option<(&'static BrowserKind, PathBuf)> {
-    kind.bins.iter().find_map(|b| which(b)).map(|p| (kind, p))
+/// Instalação nativa primeiro; se não houver, o Flatpak.
+fn locate(bins: &[&str], flatpak: &'static str) -> Option<Exec> {
+    bins.iter()
+        .find_map(|b| which(b))
+        .map(Exec::Native)
+        .or_else(|| platform::flatpak_installed(flatpak).then_some(Exec::Flatpak(flatpak)))
+}
+
+fn browser_exec(kind: &'static BrowserKind) -> Option<(&'static BrowserKind, Exec)> {
+    locate(kind.bins, kind.flatpak).map(|e| (kind, e))
 }
 
 /// Navegador preferido; se não estiver instalado, o primeiro disponível.
-pub fn find_browser(pref: &str) -> Option<(&'static BrowserKind, PathBuf)> {
+pub fn find_browser(pref: &str) -> Option<(&'static BrowserKind, Exec)> {
     BROWSERS
         .iter()
         .find(|k| k.key == pref)
-        .and_then(installed)
-        .or_else(|| BROWSERS.iter().find_map(installed))
+        .and_then(browser_exec)
+        .or_else(|| BROWSERS.iter().find_map(browser_exec))
 }
 
 /// Player preferido; `None` significa "usar o player padrão do sistema".
-pub fn find_player(pref: &str) -> Option<(&'static str, &'static str, PathBuf)> {
+pub fn find_player(pref: &str) -> Option<(&'static PlayerKind, Exec)> {
     if pref == "system" {
         return None;
     }
-    let found = |&(key, label, bin): &(&'static str, &'static str, &'static str)| which(bin).map(|p| (key, label, p));
-    PLAYERS.iter().find(|p| p.0 == pref).and_then(found).or_else(|| PLAYERS.iter().find_map(found))
+    let found = |p: &'static PlayerKind| locate(&[p.bin], p.flatpak).map(|e| (p, e));
+    PLAYERS.iter().find(|p| p.key == pref).and_then(found).or_else(|| PLAYERS.iter().find_map(found))
 }
 
 pub fn browser_label(key: &str) -> String {
     if key == "auto" {
         return match find_browser("auto") {
-            Some((k, _)) => format!("Automático ({})", k.label),
+            Some((k, exec)) => format!("Automático ({}{})", k.label, exec.suffix()),
             None => "Automático (nenhum encontrado)".into(),
         };
     }
     match BROWSERS.iter().find(|k| k.key == key) {
-        Some(k) if installed(k).is_some() => k.label.into(),
-        Some(k) => format!("{} (não instalado)", k.label),
+        Some(k) => match browser_exec(k) {
+            Some((_, exec)) => format!("{}{}", k.label, exec.suffix()),
+            None => format!("{} (não instalado)", k.label),
+        },
         None => key.into(),
     }
 }
@@ -82,13 +163,15 @@ pub fn browser_label(key: &str) -> String {
 pub fn player_label(key: &str) -> String {
     match key {
         "auto" => match find_player("auto") {
-            Some((_, label, _)) => format!("Automático ({label})"),
+            Some((p, exec)) => format!("Automático ({}{})", p.label, exec.suffix()),
             None => "Automático (padrão do sistema)".into(),
         },
         "system" => "Padrão do sistema".into(),
-        _ => match PLAYERS.iter().find(|p| p.0 == key) {
-            Some(&(_, label, bin)) if which(bin).is_some() => label.into(),
-            Some(&(_, label, _)) => format!("{label} (não instalado)"),
+        _ => match PLAYERS.iter().find(|p| p.key == key) {
+            Some(p) => match locate(&[p.bin], p.flatpak) {
+                Some(exec) => format!("{}{}", p.label, exec.suffix()),
+                None => format!("{} (não instalado)", p.label),
+            },
             None => key.into(),
         },
     }
@@ -124,35 +207,12 @@ impl Launcher {
             .as_deref()
             .filter(|u| !u.trim().is_empty())
             .ok_or_else(|| format!("“{}” não tem `url` nem `command` no config.toml", app.name))?;
-        let (kind, bin) = find_browser(&cfg.browser)
-            .ok_or("Nenhum navegador encontrado. Instale o Google Chrome, Chromium ou Firefox.")?;
-
-        // Um perfil por app (como numa TV): faz login uma vez e ele lembra.
-        let profile = data_dir().join("profiles").join(format!("{}-{}", kind.key, app.slug()));
-        std::fs::create_dir_all(&profile).map_err(|e| format!("Não foi possível criar o perfil: {e}"))?;
-
-        let mut cmd = Command::new(bin);
-        if kind.firefox {
-            write_firefox_prefs(&profile, app.user_agent.as_deref());
-            cmd.arg("--new-instance").arg("--profile").arg(&profile).arg("--kiosk").arg(url);
-        } else {
-            cmd.arg(format!("--user-data-dir={}", profile.display()))
-                .args([
-                    "--kiosk",
-                    "--no-first-run",
-                    "--no-default-browser-check",
-                    "--hide-crash-restore-bubble",
-                    "--autoplay-policy=no-user-gesture-required",
-                    "--disable-features=Translate",
-                    "--ozone-platform-hint=auto",
-                ]);
-            if let Some(ua) = app.user_agent.as_deref().filter(|u| !u.is_empty()) {
-                cmd.arg(format!("--user-agent={ua}"));
-            }
-            cmd.arg(url);
-        }
+        let (kind, exec) = find_browser(&cfg.browser).ok_or(
+            "Nenhum navegador encontrado. Instale o Google Chrome ou o Firefox (no Bazzite, pela loja de apps/Flatpak).",
+        )?;
+        let cmd = browser_command(kind, &exec, app, url, cfg.browser_scale)?;
         self.spawn_tracked(cmd, &app.name, color)?;
-        Ok(format!("Abrindo {} no {}…", app.name, kind.label))
+        Ok(format!("Abrindo {} no {}{}…", app.name, kind.label, exec.suffix()))
     }
 
     /// Toca uma lista de arquivos (o primeiro é o escolhido, o resto vira fila).
@@ -161,17 +221,16 @@ impl Launcher {
         let name = first.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let color = Color32::from_rgb(0xE8, 0x5D, 0x3F);
         match find_player(&cfg.media_player) {
-            Some(("mpv", _, bin)) => {
-                let mut cmd = Command::new(bin);
-                cmd.args(["--fs", "--force-window=immediate", "--really-quiet", "--keep-open=no"]).args(files);
+            Some((player, exec)) => {
+                let mut cmd = exec.command();
+                if player.key == "mpv" {
+                    cmd.args(["--fs", "--force-window=immediate", "--really-quiet", "--keep-open=no"]);
+                } else {
+                    cmd.args(["--fullscreen", "--play-and-exit"]);
+                }
+                cmd.args(files);
                 self.spawn_tracked(cmd, &name, color)?;
-                Ok(format!("Reproduzindo {name}"))
-            }
-            Some((_, label, bin)) => {
-                let mut cmd = Command::new(bin);
-                cmd.args(["--fullscreen", "--play-and-exit"]).args(files);
-                self.spawn_tracked(cmd, &name, color)?;
-                Ok(format!("Reproduzindo {name} no {label}"))
+                Ok(format!("Reproduzindo {name} no {}{}", player.label, exec.suffix()))
             }
             None => {
                 open_detached(first)?;
@@ -203,6 +262,7 @@ impl Launcher {
     }
 
     /// Fecha o app em execução (SIGTERM; SIGKILL no grupo se não fechar em 4 s).
+    /// Num Flatpak o processo acompanhado é o `bwrap`, que derruba o app junto.
     pub fn stop(&self) -> bool {
         let Some(pid) = self.running.lock().unwrap().as_ref().map(|r| r.pid) else {
             return false;
@@ -219,7 +279,49 @@ impl Launcher {
     }
 }
 
-fn write_firefox_prefs(profile: &Path, user_agent: Option<&str>) {
+/// Monta o comando do navegador em modo quiosque, com um perfil só para o app.
+pub fn browser_command(
+    kind: &BrowserKind,
+    exec: &Exec,
+    app: &AppEntry,
+    url: &str,
+    scale: f32,
+) -> Result<Command, String> {
+    // O sandbox do Flatpak só grava em ~/.var/app/<id>, então o perfil fica lá.
+    let profiles = match exec {
+        Exec::Native(_) => data_dir().join("profiles"),
+        Exec::Flatpak(id) => platform::flatpak_data_dir(id).join("smart-tv/profiles"),
+    };
+    let profile = profiles.join(format!("{}-{}", kind.key, app.slug()));
+    std::fs::create_dir_all(&profile).map_err(|e| format!("Não foi possível criar o perfil: {e}"))?;
+
+    let mut cmd = exec.command();
+    if kind.firefox {
+        write_firefox_prefs(&profile, app.user_agent.as_deref(), scale);
+        cmd.arg("--new-instance").arg("--profile").arg(&profile).arg("--kiosk").arg(url);
+    } else {
+        cmd.arg(format!("--user-data-dir={}", profile.display())).args([
+            "--kiosk",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--hide-crash-restore-bubble",
+            "--autoplay-policy=no-user-gesture-required",
+            "--disable-features=Translate",
+        ]);
+        // No gamescope o caminho testado é o X11 (Xwayland); fora dele, o que o sistema preferir.
+        cmd.arg(if platform::in_gamescope() { "--ozone-platform=x11" } else { "--ozone-platform-hint=auto" });
+        if (scale - 1.0).abs() > 0.01 {
+            cmd.arg(format!("--force-device-scale-factor={scale}"));
+        }
+        if let Some(ua) = app.user_agent.as_deref().filter(|u| !u.is_empty()) {
+            cmd.arg(format!("--user-agent={ua}"));
+        }
+        cmd.arg(url);
+    }
+    Ok(cmd)
+}
+
+fn write_firefox_prefs(profile: &Path, user_agent: Option<&str>, scale: f32) {
     let mut prefs = String::from(
         "user_pref(\"browser.shell.checkDefaultBrowser\", false);\n\
          user_pref(\"browser.aboutwelcome.enabled\", false);\n\
@@ -229,6 +331,9 @@ fn write_firefox_prefs(profile: &Path, user_agent: Option<&str>) {
          user_pref(\"media.gmp-widevinecdm.enabled\", true);\n\
          user_pref(\"media.autoplay.default\", 0);\n",
     );
+    if (scale - 1.0).abs() > 0.01 {
+        prefs.push_str(&format!("user_pref(\"layout.css.devPixelsPerPx\", \"{scale}\");\n"));
+    }
     if let Some(ua) = user_agent.filter(|u| !u.is_empty()) {
         let ua = ua.replace('\\', "\\\\").replace('"', "\\\"");
         prefs.push_str(&format!("user_pref(\"general.useragent.override\", \"{ua}\");\n"));

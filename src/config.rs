@@ -11,7 +11,10 @@ const HEADER: &str = "\
 # Configuração do Smart TV
 #
 # browser:             \"auto\", \"chrome\", \"chromium\", \"brave\", \"edge\" ou \"firefox\"
+#                      (instalado normalmente ou como Flatpak)
+# browser_scale:       zoom dos sites abertos pelos apps (1.0 = 100%, 1.5 = 150%)
 # media_player:        \"auto\", \"mpv\", \"vlc\" ou \"system\" (player padrão do sistema)
+#                      (instalado normalmente ou como Flatpak)
 # screensaver_minutes: minutos sem uso até o protetor de tela (0 = desligado)
 #
 # Cada bloco [[apps]] vira um app na tela inicial, na ordem em que aparece.
@@ -34,6 +37,7 @@ const HEADER: &str = "\
 pub struct Config {
     pub fullscreen: bool,
     pub browser: String,
+    pub browser_scale: f32,
     pub media_player: String,
     pub screensaver_minutes: u32,
     pub apps: Vec<AppEntry>,
@@ -129,6 +133,7 @@ impl Default for Config {
         Self {
             fullscreen: true,
             browser: "auto".into(),
+            browser_scale: 1.0,
             media_player: "auto".into(),
             screensaver_minutes: 5,
             apps: default_apps(),
