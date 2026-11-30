@@ -19,24 +19,30 @@ const PLAYER_KEYS: [&str; 4] = ["auto", "mpv", "vlc", "system"];
 const ZOOM_STEPS: [f32; 5] = [1.0, 1.25, 1.5, 1.75, 2.0];
 const POWER_ITEMS: [&str; 5] = ["Suspender", "Reiniciar", "Desligar", "Sair do Smart TV", "Cancelar"];
 /// Configurações que mudam com ◀ ▶ são as primeiras `CYCLE_SETTINGS`.
-const CYCLE_SETTINGS: usize = 5;
-const SETTINGS: [&str; 8] = [
+const CYCLE_SETTINGS: usize = 6;
+const SETTINGS: [&str; 9] = [
     "Tela cheia",
     "Navegador dos apps",
     "Zoom dos apps",
+    "Controle nos apps",
     "Player de mídia",
     "Protetor de tela",
     "Editar apps e configurações",
     "Recarregar configuração",
     "Sobre",
 ];
-const SETTING_HELP: [&str; 8] = [
+const SETTING_HELP: [&str; 9] = [
     "Ocupa a tela inteira, como uma TV de verdade. Atalho: F11.",
     "Os apps de streaming abrem em modo TV (tela cheia, sem barras) neste navegador — instalado \
      normalmente ou como Flatpak, o padrão no Bazzite. Cada app tem um perfil próprio: faça login uma \
      vez e ele lembra. O Google Chrome é o mais compatível com Netflix, Prime Video e Disney+.",
     "Aumenta o tamanho dos sites abertos pelos apps, para ler do sofá numa TV grande. Vale a partir \
      do próximo app aberto.",
+    "Com YouTube, Netflix e outros sites abertos, o controle vira teclado e mouse:\n\n\
+     D-pad ou analógico esquerdo = setas · ✕/A = Enter · ○/B = Esc · □/X = play/pausa · \
+     △/Y = página anterior · analógico direito ou touchpad = mouse · R2 ou apertar o touchpad = \
+     clique · L1/R1 ou dois dedos no touchpad = rolar a página.\n\n\
+     Select + Start juntos continuam fechando o app e voltando ao início.",
     "Usado para os vídeos e músicas da sua biblioteca. Recomendado: mpv — no Bazzite, instale o \
      Flatpak “mpv” pela loja de apps; no Fedora, sudo dnf install mpv.",
     "Depois de um tempo sem uso, mostra um relógio em movimento para proteger a tela.",
@@ -47,7 +53,7 @@ const SETTING_HELP: [&str; 8] = [
      Teclado: setas navegam · Enter = OK · Esc = Voltar · Home = Início · F10 = Energia · \
      F11 = Tela cheia · Ctrl+Q = Sair\n\n\
      Controle: A = OK · B ou Select = Voltar · Start = Energia · Select + Start juntos = fecha o app \
-     aberto e volta ao início",
+     aberto e volta ao início · nos sites, o controle vira teclado e mouse",
 ];
 const TOAST_SECS: f32 = 3.5;
 
@@ -169,6 +175,8 @@ pub struct SmartTv {
     fullscreen: bool,
     /// Rodando no Modo Jogo da Steam (gamescope).
     gamescope: bool,
+    /// Teclado e mouse virtuais, usados pelo controle nos sites.
+    uinput: Result<(), String>,
     launcher: Launcher,
     nav_rx: Receiver<Nav>,
     libraries: Vec<Library>,
@@ -208,9 +216,13 @@ impl SmartTv {
         input::spawn_gamepads(tx.clone(), ctx.clone(), launcher.clone());
         crate::ipc::serve(tx, ctx.clone(), launcher.clone());
 
+        // Criado já na abertura, para o gamescope reconhecê-lo antes do primeiro site.
+        let uinput = if cfg.controller_in_sites { crate::vinput::init() } else { crate::vinput::status() };
+
         let now = Instant::now();
         let mut app = Self {
             toast: cfg_error.clone().map(|e| (e, now, 9.0)),
+            uinput,
             cfg,
             cfg_error,
             fullscreen,
@@ -661,7 +673,7 @@ impl SmartTv {
             Nav::Right if sel < CYCLE_SETTINGS => self.change_setting(sel, 1, ctx),
             Nav::Select => match sel {
                 s if s < CYCLE_SETTINGS => self.change_setting(sel, 1, ctx),
-                5 => {
+                6 => {
                     let path = config::config_path();
                     if !path.exists() {
                         self.save_config();
@@ -671,7 +683,7 @@ impl SmartTv {
                         Err(e) => self.toast(e),
                     }
                 }
-                6 => self.reload_config(ctx),
+                7 => self.reload_config(ctx),
                 _ => {}
             },
             Nav::Back => return self.go_home(),
@@ -697,8 +709,14 @@ impl SmartTv {
                 let i = ZOOM_STEPS.iter().position(|z| (z - cur).abs() < 0.01).unwrap_or(0) as i32;
                 self.cfg.browser_scale = ZOOM_STEPS[(i + dir).rem_euclid(ZOOM_STEPS.len() as i32) as usize];
             }
-            3 => self.cfg.media_player = cycle(&PLAYER_KEYS, &self.cfg.media_player, dir).into(),
-            4 => {
+            3 => {
+                self.cfg.controller_in_sites = !self.cfg.controller_in_sites;
+                if self.cfg.controller_in_sites {
+                    self.uinput = crate::vinput::init();
+                }
+            }
+            4 => self.cfg.media_player = cycle(&PLAYER_KEYS, &self.cfg.media_player, dir).into(),
+            5 => {
                 let i = SCREENSAVER_STEPS.iter().position(|&m| m == self.cfg.screensaver_minutes).unwrap_or(2) as i32;
                 let n = SCREENSAVER_STEPS.len() as i32;
                 self.cfg.screensaver_minutes = SCREENSAVER_STEPS[(i + dir).rem_euclid(n) as usize];
@@ -1104,14 +1122,19 @@ impl SmartTv {
             0 => if self.fullscreen { "Ligada" } else { "Desligada" }.into(),
             1 => launcher::browser_label(&self.cfg.browser),
             2 => format!("{:.0}%", self.cfg.browser_scale * 100.0),
-            3 => launcher::player_label(&self.cfg.media_player),
-            4 => match self.cfg.screensaver_minutes {
+            3 => match (self.cfg.controller_in_sites, &self.uinput) {
+                (false, _) => "Desligado".into(),
+                (true, Ok(())) => "Teclado e mouse".into(),
+                (true, Err(_)) => "Indisponível".into(),
+            },
+            4 => launcher::player_label(&self.cfg.media_player),
+            5 => match self.cfg.screensaver_minutes {
                 0 => "Desligado".into(),
                 1 => "Após 1 minuto".into(),
                 m => format!("Após {m} minutos"),
             },
-            5 => "config.toml".into(),
-            7 => format!("v{}", env!("CARGO_PKG_VERSION")),
+            6 => "config.toml".into(),
+            8 => format!("v{}", env!("CARGO_PKG_VERSION")),
             _ => String::new(),
         }
     }
@@ -1125,7 +1148,7 @@ impl SmartTv {
         d.text(d.pt(94.0, 186.0), Align2::LEFT_TOP, "Configurações", 72.0, Weight::Bold, TEXT);
 
         let overlay_open = self.overlay != Overlay::None;
-        let (x, y0, row_h, gap) = (96.0, 300.0, 72.0, 10.0);
+        let (x, y0, row_h, gap) = (96.0, 300.0, 66.0, 8.0);
         let w = (d.w * 0.56).min(1100.0);
         for (i, label) in SETTINGS.iter().enumerate() {
             let r = d.rect(x, y0 + i as f32 * (row_h + gap), w, row_h);
@@ -1153,15 +1176,20 @@ impl SmartTv {
         let pw = d.w - px - 96.0;
         if pw > 260.0 {
             let mut help = SETTING_HELP[self.settings_sel].to_string();
-            if matches!(self.settings_sel, 5 | 7) {
+            if matches!(self.settings_sel, 6 | 8) {
                 help.push_str(&format!("\n\nArquivo: {}", media::pretty_path(&config::config_path())));
+            }
+            if self.settings_sel == 3
+                && let Err(e) = &self.uinput
+            {
+                help.push_str(&format!("\n\nIndisponível agora: {e}."));
             }
             d.text_box(d.pt(px, y0 + 6.0), &help, 26.0, Weight::Regular, MUTED, d.s(pw), 20, false);
         }
         match self.settings_sel {
             s if s < CYCLE_SETTINGS => d.hints(&[("OK", "Alterar"), ("◀ ▶", "Mudar opção"), ("Esc", "Voltar")]),
-            5 => d.hints(&[("OK", "Abrir no editor"), ("Esc", "Voltar")]),
-            6 => d.hints(&[("OK", "Recarregar"), ("Esc", "Voltar")]),
+            6 => d.hints(&[("OK", "Abrir no editor"), ("Esc", "Voltar")]),
+            7 => d.hints(&[("OK", "Recarregar"), ("Esc", "Voltar")]),
             _ => d.hints(&[("Esc", "Voltar")]),
         }
     }
@@ -1229,7 +1257,12 @@ impl SmartTv {
         d.text_box(pos2(left, card.top() + d.s(76.0)), &run.name, 60.0, Weight::Bold, TEXT, card.width() - d.s(110.0), 1, false);
         let mins = run.started.elapsed().as_secs() / 60;
         let since = if mins == 0 { "agora mesmo".to_string() } else { format!("há {mins} min") };
-        let msg = if self.gamescope {
+        let msg = if self.gamescope && run.pad_mouse {
+            format!(
+                "Aberto {since}. No app, o analógico direito ou o touchpad movem o mouse e R2 clica. \
+                 Para voltar ao Smart TV, aperte Select + Start juntos."
+            )
+        } else if self.gamescope {
             format!("Aberto {since}. Para voltar ao Smart TV, aperte Select + Start juntos no controle.")
         } else {
             format!(

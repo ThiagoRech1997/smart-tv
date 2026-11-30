@@ -53,6 +53,27 @@ controles, Steam), rode `smart-tv --info`.
 No Modo Jogo, o botão Steam/Guide continua abrindo o menu da Steam. Fora dele, o botão Guide
 também volta ao início.
 
+### Dentro dos apps (YouTube, Netflix...)
+
+A maioria dos sites não entende controle. Por isso, com um app aberto, o Smart TV transforma o
+controle em teclado e mouse:
+
+| Controle                              | Vira                                  |
+|---------------------------------------|---------------------------------------|
+| D-pad / analógico esquerdo            | Setas                                 |
+| ✕ / A                                 | Enter                                 |
+| ○ / B                                 | Esc                                   |
+| □ / X                                 | Espaço (play/pausa)                   |
+| △ / Y                                 | Página anterior (Alt+←)               |
+| Analógico direito ou touchpad (PS5)   | Mouse                                 |
+| R2 ou apertar o touchpad              | Clique                                |
+| L1 / R1 ou dois dedos no touchpad     | Rolar a página                        |
+| Select + Start juntos                 | Fecha o app e volta ao Smart TV       |
+
+Dá para desligar isso em Configurações → Controle nos apps. O touchpad do DualSense só funciona
+no Modo Jogo. No Modo Desktop, se a Steam estiver aberta e o Smart TV não tiver sido iniciado por
+ela, o layout de desktop da Steam já cuida do controle, e o Smart TV não converte nada.
+
 O controle é lido direto do `/dev/input`, então Select + Start funciona mesmo com a Netflix na
 frente. Quando a Steam cria o controle virtual dela, o Smart TV segue a mesma lista de
 dispositivos que a Steam passa para os jogos, para não ler cada botão duas vezes.
@@ -102,8 +123,8 @@ Para abrir sozinho ao ligar o PC, copie `~/.local/share/applications/smart-tv.de
 
 ## Limitações
 
-- Netflix, Prime Video, Disney+ etc. são sites. Algumas telas ainda pedem mouse. O YouTube TV
-  funciona 100% com o controle.
+- Netflix, Prime Video, Disney+ etc. são sites feitos para mouse: use o analógico direito ou o
+  touchpad. O YouTube TV funciona só com o D-pad.
 - No Linux, alguns serviços limitam a resolução máxima por causa do DRM do navegador.
 
 ## Desenvolvimento
@@ -115,6 +136,8 @@ src/
   draw.rs      primitivas visuais: fontes, degradês, sombras, chips, ícones
   launcher.rs  abre navegador/programas/players (nativos ou Flatpak) e controla o app aberto
   input.rs     controles via evdev, Select + Start, filtro do controle virtual da Steam
+  vinput.rs    teclado e mouse virtuais (uinput) para usar o controle nos sites
+  touchpad.rs  touchpad do DualSense lido pelo hidraw
   platform.rs  detecção do Modo Jogo (gamescope) e de Flatpaks
   steam.rs     atalho não-Steam (shortcuts.vdf binário) e artes da biblioteca
   ipc.rs       socket Unix para o "botão Home" global

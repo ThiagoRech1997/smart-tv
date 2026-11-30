@@ -16,6 +16,8 @@ const HEADER: &str = "\
 # media_player:        \"auto\", \"mpv\", \"vlc\" ou \"system\" (player padrão do sistema)
 #                      (instalado normalmente ou como Flatpak)
 # screensaver_minutes: minutos sem uso até o protetor de tela (0 = desligado)
+# controller_in_sites: true = com um site aberto, o controle vira teclado e mouse
+#                      (setas, Enter, Esc; analógico direito/touchpad = mouse)
 #
 # Cada bloco [[apps]] vira um app na tela inicial, na ordem em que aparece.
 #   url        -> abre o site em modo TV (tela cheia, sem barras) no navegador
@@ -40,6 +42,7 @@ pub struct Config {
     pub browser_scale: f32,
     pub media_player: String,
     pub screensaver_minutes: u32,
+    pub controller_in_sites: bool,
     pub apps: Vec<AppEntry>,
 }
 
@@ -136,6 +139,7 @@ impl Default for Config {
             browser_scale: 1.0,
             media_player: "auto".into(),
             screensaver_minutes: 5,
+            controller_in_sites: true,
             apps: default_apps(),
         }
     }

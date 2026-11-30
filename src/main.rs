@@ -14,6 +14,8 @@ mod launcher;
 mod media;
 mod platform;
 mod steam;
+mod touchpad;
+mod vinput;
 
 use eframe::egui;
 
@@ -65,6 +67,23 @@ fn print_info() {
             pad.path.display()
         );
     }
+    let sites = if !cfg.controller_in_sites {
+        "desligado nas configurações".to_string()
+    } else if !input::should_translate() {
+        "desligado: a Steam está aberta e o Smart TV não foi iniciado por ela (o layout de desktop da Steam cuida disso)".into()
+    } else {
+        match vinput::status() {
+            Ok(()) => "teclado e mouse virtuais (/dev/uinput)".into(),
+            Err(e) => format!("indisponível: {e}"),
+        }
+    };
+    println!("Controle sites: {sites}");
+    for (path, readable) in touchpad::list() {
+        let state = if readable { "pode ser lido" } else { "sem permissão de leitura" };
+        let mode = if platform::in_gamescope() { "" } else { " (usado só no Modo Jogo)" };
+        println!("Touchpad:       DualSense {} — {state}{mode}", path.display());
+    }
+    println!("Pela Steam:     {}", yes_no(input::launched_by_steam()));
     let users = steam::user_dirs();
     println!("Contas Steam:   {}", if users.is_empty() { "nenhuma".into() } else { users.len().to_string() });
     println!("Steam aberta:   {}", yes_no(steam::steam_running()));

@@ -5,7 +5,7 @@
 //! Flatpak — no Bazzite/SteamOS o Flatpak é o caminho padrão.
 
 use crate::config::{data_dir, AppEntry, Config};
-use crate::platform;
+use crate::{input, platform, vinput};
 use eframe::egui::{self, Color32};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
@@ -20,6 +20,8 @@ pub struct Running {
     pub name: String,
     pub color: Color32,
     pub started: Instant,
+    /// Site aberto: o controle vira teclado e mouse (ver `input::web_action`).
+    pub pad_mouse: bool,
 }
 
 /// Como um programa é executado.
@@ -198,7 +200,7 @@ impl Launcher {
         if let Some(cmdline) = app.command.as_deref().filter(|c| !c.trim().is_empty()) {
             let mut cmd = Command::new("sh");
             cmd.arg("-c").arg(format!("exec {cmdline}"));
-            self.spawn_tracked(cmd, &app.name, color)?;
+            self.spawn_tracked(cmd, &app.name, color, false)?;
             return Ok(format!("Abrindo {}…", app.name));
         }
 
@@ -211,7 +213,8 @@ impl Launcher {
             "Nenhum navegador encontrado. Instale o Google Chrome ou o Firefox (no Bazzite, pela loja de apps/Flatpak).",
         )?;
         let cmd = browser_command(kind, &exec, app, url, cfg.browser_scale)?;
-        self.spawn_tracked(cmd, &app.name, color)?;
+        let pad_mouse = cfg.controller_in_sites && input::should_translate() && vinput::init().is_ok();
+        self.spawn_tracked(cmd, &app.name, color, pad_mouse)?;
         Ok(format!("Abrindo {} no {}{}…", app.name, kind.label, exec.suffix()))
     }
 
@@ -229,7 +232,7 @@ impl Launcher {
                     cmd.args(["--fullscreen", "--play-and-exit"]);
                 }
                 cmd.args(files);
-                self.spawn_tracked(cmd, &name, color)?;
+                self.spawn_tracked(cmd, &name, color, false)?;
                 Ok(format!("Reproduzindo {name} no {}{}", player.label, exec.suffix()))
             }
             None => {
@@ -239,13 +242,13 @@ impl Launcher {
         }
     }
 
-    fn spawn_tracked(&self, mut cmd: Command, name: &str, color: Color32) -> Result<(), String> {
+    fn spawn_tracked(&self, mut cmd: Command, name: &str, color: Color32, pad_mouse: bool) -> Result<(), String> {
         self.stop(); // como numa TV: um app por vez
         cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
         let mut child = cmd.spawn().map_err(|e| format!("Não foi possível abrir {name}: {e}"))?;
         let pid = child.id();
         *self.running.lock().unwrap() =
-            Some(Running { pid, name: name.to_owned(), color, started: Instant::now() });
+            Some(Running { pid, name: name.to_owned(), color, started: Instant::now(), pad_mouse });
 
         let running = self.running.clone();
         let ctx = self.ctx.clone();
